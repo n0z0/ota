@@ -115,6 +115,12 @@ func aiWorker(id int, apiKey string, jobs <-chan OnionData, wg *sync.WaitGroup) 
 		aiResult, err := callGroqAPI(apiKey, textToAnalyze)
 		if err != nil {
 			log.Printf("Worker %d: Error API untuk %s: %v\n", id, doc.URL, err)
+
+			// Jika error 401 (Invalid API Key / Unauthorized), hentikan seluruh program
+			if strings.Contains(err.Error(), "401") {
+				log.Fatalf("FATAL ERROR: API Key tidak valid (401). Silakan periksa GROQ_API_KEY Anda. Program dihentikan.")
+			}
+
 			db.UpdateOne(ctx, bson.M{"_id": doc.ID}, bson.M{"$set": bson.M{"status": "processing_ai"}})
 			
 			if strings.Contains(err.Error(), "429") {
