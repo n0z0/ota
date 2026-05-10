@@ -23,9 +23,9 @@ const (
 	MongoURI       = "mongodb://localhost:27017"
 	DatabaseName   = "osint_tor"
 	CollectionName = "onion_sites"
-	NumWorkers     = 3
+	NumWorkers     = 1 // Ubah jadi 1 agar aman dari limit token per menit (TPM)
 	GroqAPIURL     = "https://api.groq.com/openai/v1/chat/completions"
-	GroqModel      = "llama3-8b-8192" // Model gratis dari Groq yang sangat cepat
+	GroqModel      = "llama-3.1-8b-instant" // Model gratis dari Groq yang sangat cepat
 )
 
 type OnionData struct {
@@ -106,26 +106,27 @@ func aiWorker(id int, apiKey string, jobs <-chan OnionData, wg *sync.WaitGroup) 
 
 		textToAnalyze := doc.CleanText
 		
-		// PENTING: Llama 3 di Groq memiliki context window 8.192 Token.
-		// Kita potong teks di kisaran ~20.000 karakter agar tidak melebihi batas token API Groq.
-		if len(textToAnalyze) > 20000 {
-			textToAnalyze = textToAnalyze[:20000] + "... [Teks dipotong demi limit token]"
+		// Limit TPM (Token Per Minute) dari Groq gratis cukup ketat (6000 TPM).
+		// Kita potong teks di kisaran 6.000 karakter (~1.500 token) agar tidak cepat melebihi batas.
+		if len(textToAnalyze) > 6000 {
+			textToAnalyze = textToAnalyze[:6000] + "... [Teks dipotong demi limit token]"
 		}
 
 		aiResult, err := callGroqAPI(apiKey, textToAnalyze)
 		if err != nil {
 			log.Printf("Worker %d: Error API untuk %s: %v\n", id, doc.URL, err)
 
-			// Jika error 401 (Invalid API Key / Unauthorized), hentikan seluruh program
-			if strings.Contains(err.Error(), "401") {
-				log.Fatalf("FATAL ERROR: API Key tidak valid (401). Silakan periksa GROQ_API_KEY Anda. Program dihentikan.")
+			// Jika error 401 (Invalid API Key) atau 400 (Bad Request / Model Decommissioned), hentikan seluruh program
+			if strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "400") {
+				log.Fatalf("FATAL ERROR: API Error (401/400). Pesan: %v. Program dihentikan.", err)
 			}
 
 			db.UpdateOne(ctx, bson.M{"_id": doc.ID}, bson.M{"$set": bson.M{"status": "processing_ai"}})
 			
 			if strings.Contains(err.Error(), "429") {
-				// Groq free tier memiliki limit Request per Menit yang cukup ketat
-				time.Sleep(20 * time.Second)
+				// Kena limit TPM Groq, istirahat lebih lama
+				fmt.Printf("Worker %d: Rate limit Groq, istirahat 30 detik...\n", id)
+				time.Sleep(30 * time.Second)
 			}
 			continue
 		}
@@ -140,7 +141,8 @@ func aiWorker(id int, apiKey string, jobs <-chan OnionData, wg *sync.WaitGroup) 
 			fmt.Printf("Worker %d: Selesai %s. Kategori: %s\n", id, doc.URL, aiResult.Kategori)
 		}
 		
-		time.Sleep(2 * time.Second)
+		// Delay tiap request agar tidak menghabiskan limit TPM terlalu cepat
+		time.Sleep(10 * time.Second)
 	}
 }
 
