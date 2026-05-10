@@ -1,5 +1,9 @@
 # ota
-Onion The Analyst
+Onion The Analyst menggunakan AI GROQ
+
+Buat dahulu key anda di:
+
+https://console.groq.com/keys
 
 
 ```sh
